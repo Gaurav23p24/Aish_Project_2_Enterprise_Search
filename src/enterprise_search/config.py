@@ -23,6 +23,19 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-large"  # also selects the chunker's tokenizer
     chunk_max_tokens: int = Field(default=512, ge=128, le=8191)  # 8191: OpenAI input limit
     chunk_overlap_tokens: int = Field(default=64, ge=0)
+
+    embedding_dimensions: int = Field(default=3072, ge=1, le=3072)
+    embedding_usd_per_million_tokens: float = Field(default=0.13, ge=0)
+    embedding_batch_tokens: int = Field(default=50_000, gt=0, le=300_000)  # OpenAI request limit
+    embedding_batch_size: int = Field(default=256, gt=0, le=2048)  # OpenAI request limit
+    embedding_concurrency: int = Field(default=4, gt=0)
+    embedding_max_retries: int = Field(default=10, ge=0)  # rides out a one-minute rate limit
+    bm25_average_length: float = Field(default=204, gt=0)  # terms per chunk, measured on the slice
+
+    qdrant_url: str | None = None  # unset: embedded Qdrant stored in `qdrant_path`
+    qdrant_api_key: SecretStr | None = None
+    qdrant_collection: str = "chunks"
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @property
@@ -40,6 +53,14 @@ class Settings(BaseSettings):
     @property
     def slice_file(self) -> Path:
         return self.data_dir / "slices" / "dev.jsonl"
+
+    @property
+    def qdrant_path(self) -> Path:
+        return self.data_dir / "qdrant"
+
+    @property
+    def embedding_cache_file(self) -> Path:
+        return self.data_dir / "embeddings.sqlite"
 
 
 @lru_cache
