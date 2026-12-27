@@ -90,6 +90,13 @@ class Chunk(Contract):
     chunk_index: int = Field(ge=0)
     text: NonBlank
     content_hash: Sha256
+    token_count: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _hash_matches_text(self) -> Self:
+        if self.content_hash != sha256_text(self.text):
+            raise ValueError("content_hash does not match text")
+        return self
 
 
 class RetrievedChunk(Contract):
