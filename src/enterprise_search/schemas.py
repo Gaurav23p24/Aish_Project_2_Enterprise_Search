@@ -13,6 +13,7 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+from pydantic.config import JsonDict
 
 DOC_ID_PATTERN = r"^dsid_[0-9a-f]{32}$"
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
@@ -123,13 +124,19 @@ class AnswerStatus(StrEnum):
     CONFLICTING_INFO = "conflicting_info"
 
 
+def _drop_default(schema: JsonDict) -> None:
+    schema.pop("default", None)
+
+
 class CitedAnswer(Contract):
     """Checks structure only. Whether cited IDs were really retrieved is checked against the
     retrieval set after generation."""
 
     status: AnswerStatus
     answer: NonBlank
-    claims: tuple[Claim, ...] = ()
+    # The generator sends this schema to OpenAI, whose strict mode is not documented to accept
+    # `default`.
+    claims: tuple[Claim, ...] = Field(default=(), json_schema_extra=_drop_default)
 
     @property
     def cited_doc_ids(self) -> tuple[str, ...]:
@@ -141,4 +148,34 @@ class CitedAnswer(Contract):
             raise ValueError("an answered response needs at least one cited claim")
         if self.status is AnswerStatus.CONFLICTING_INFO and len(self.cited_doc_ids) < 2:
             raise ValueError("a conflict must cite at least two different documents")
+        return self
+
+
+class AbstainReason(StrEnum):
+    WEAK_EVIDENCE = "weak_evidence"  # nothing retrieved is relevant enough to ask the model
+    NOT_IN_SOURCES = "not_in_sources"  # the model read the sources and found no answer
+    INVALID_CITATIONS = "invalid_citations"  # a statement was left without a real source
+    INVALID_OUTPUT = "invalid_output"  # refused, cut off, or against the `CitedAnswer` rules
+
+
+class StageLatency(Contract):
+    """Milliseconds. A stage that did not run took 0."""
+
+    retrieve: float = 0
+    rerank: float = 0
+    generate: float = 0
+
+
+class RagResult(Contract):
+    answer: CitedAnswer
+    context: tuple[RetrievedChunk, ...]  # what the generator could see, best first
+    abstain_reason: AbstainReason | None
+    rejected_citations: tuple[str, ...]  # IDs the model made up, removed from `answer`
+    latency_ms: StageLatency
+
+    @model_validator(mode="after")
+    def _abstention_has_a_reason(self) -> Self:
+        abstained = self.answer.status is AnswerStatus.INFO_NOT_FOUND
+        if abstained != (self.abstain_reason is not None):
+            raise ValueError("abstain_reason must be set exactly when the answer abstains")
         return self

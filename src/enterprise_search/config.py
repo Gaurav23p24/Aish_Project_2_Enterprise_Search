@@ -36,6 +36,17 @@ class Settings(BaseSettings):
     qdrant_api_key: SecretStr | None = None
     qdrant_collection: str = "chunks"
 
+    k_retrieve: int = Field(default=50, gt=0, le=1000)  # 1000: Cohere's advised maximum
+    k_rerank: int = Field(default=8, gt=0)
+    rerank_model: str = "rerank-v4.0-pro"
+    # Abstain below this rerank score. A placeholder: Cohere scores have no universal cut-off, so
+    # calibrate it on the eval set. It is low because the generator can still abstain by itself.
+    min_rerank_score: float = Field(default=0.2, ge=0, le=1)
+    generation_model: str = "gpt-6.2-sol"
+    generation_max_output_tokens: int = Field(default=8000, gt=0)  # includes reasoning tokens
+    query_max_retries: int = Field(default=3, ge=0)  # per upstream call, while a user waits
+    query_timeout_seconds: float = Field(default=60, gt=0)  # per attempt
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @property

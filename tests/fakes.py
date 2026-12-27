@@ -1,16 +1,20 @@
-"""An OpenAI embeddings endpoint that never leaves the process, and small test documents."""
+"""OpenAI and Cohere endpoints that never leave the process, and small test documents."""
 
 import asyncio
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
+from typing import Any
 
+import httpx
 import httpx2
+from cohere import AsyncClientV2
 from openai import AsyncOpenAI
 
 from enterprise_search.ingestion.embedder import SparseEmbedder, openai_client
+from enterprise_search.retrieval.reranker import cohere_client
 from enterprise_search.schemas import Chunk, Document, Section, SourceType, document_hash
 from enterprise_search.schemas import sha256_text as sha256
 
@@ -29,13 +33,16 @@ def fake_vector(text: str) -> list[float]:
 
 
 class FakeOpenAI:
-    """Replies with queued `failures` first, then with embeddings. Records every request."""
+    """Replies with queued `failures` first, then with embeddings or the next of `answers`.
+    Records every request."""
 
     def __init__(self, failures: Sequence[httpx2.Response] = ()) -> None:
         self.failures = list(failures)
         self.fail_on_text: str | None = None
         self.dimensions = DIMENSIONS
         self.requests: list[list[str]] = []
+        self.answers: list[dict[str, Any]] = []
+        self.prompts: list[dict[str, Any]] = []
         self.active = self.most_active = 0
 
     @property
@@ -48,6 +55,9 @@ class FakeOpenAI:
 
     async def _reply(self, request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
+        if request.url.path.endswith("/responses"):
+            self.prompts.append(body)
+            return self.failures.pop(0) if self.failures else llm_reply(self.answers.pop(0))
         assert body["model"] == "text-embedding-3-large"
         assert body["dimensions"] == DIMENSIONS
         texts: list[str] = body["input"]
@@ -75,6 +85,55 @@ class FakeOpenAI:
                 "usage": {"prompt_tokens": tokens, "total_tokens": tokens},
             },
         )
+
+
+def llm_reply(answer: dict[str, Any] | str) -> httpx2.Response:
+    text = answer if isinstance(answer, str) else json.dumps(answer)
+    content = {"type": "output_text", "text": text, "annotations": []}
+    return httpx2.Response(
+        200,
+        json={
+            "id": "resp_1",
+            "object": "response",
+            "created_at": 0,
+            "model": "fake",
+            "status": "completed",
+            "output": [
+                {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [content],
+                }
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        },
+    )
+
+
+class FakeCohere:
+    """Scores documents with `score`, after the queued `failures`."""
+
+    def __init__(self, score: Callable[[str], float], failures: Sequence[int] = ()) -> None:
+        self.score = score
+        self.failures = list(failures)
+        self.requests: list[dict[str, Any]] = []
+
+    def client(self, max_retries: int = 0) -> AsyncClientV2:
+        return cohere_client("test-key", max_retries, 5, httpx.MockTransport(self._reply))
+
+    def _reply(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.requests.append(body)
+        if self.failures:
+            return httpx.Response(self.failures.pop(0), json={"message": "failed"})
+        scores = [
+            {"index": i, "relevance_score": self.score(text)}
+            for i, text in enumerate(body["documents"])
+        ]
+        scores.sort(key=lambda result: -result["relevance_score"])
+        return httpx.Response(200, json={"id": "1", "results": scores[: body["top_n"]]})
 
 
 def make_chunk(text: str, number: int = 0, tokens: int | None = None) -> Chunk:

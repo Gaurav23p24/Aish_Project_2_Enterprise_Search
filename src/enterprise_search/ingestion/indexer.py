@@ -71,6 +71,24 @@ def chunk_payload(chunk: Chunk) -> Payload:
     return chunk.model_dump(mode="json")
 
 
+def embedding_config(dense_model: str, dimensions: int, sparse: SparseEmbedder) -> Payload:
+    """Stored with the collection, to tell which vectors it holds."""
+    return {
+        "dense_model": dense_model,
+        "dimensions": dimensions,
+        "sparse_model": BM25_MODEL,
+        "bm25_average_length": sparse.average_length,
+    }
+
+
+def check_embedding_config(name: str, found: Payload | None, expected: Payload) -> None:
+    if found != expected:
+        raise ValueError(
+            f"collection {name!r} was built with {found}, not {expected}:"
+            " vectors would not be comparable, use another QDRANT_COLLECTION"
+        )
+
+
 class ChunkCollection:
     """The Qdrant collection that holds the chunks."""
 
@@ -87,20 +105,11 @@ class ChunkCollection:
         self._name = name
         self._dimensions = dimensions
         self._sparse = sparse
-        self._embedding = {
-            "dense_model": dense_model,
-            "dimensions": dimensions,
-            "sparse_model": BM25_MODEL,
-            "bm25_average_length": sparse.average_length,
-        }
+        self._embedding = embedding_config(dense_model, dimensions, sparse)
         self._exists = client.collection_exists(name)
         if self._exists:
             found = client.get_collection(name).config.metadata
-            if found != self._embedding:
-                raise ValueError(
-                    f"collection {name!r} was built with {found}, not {self._embedding}:"
-                    " vectors would not be comparable, use another QDRANT_COLLECTION"
-                )
+            check_embedding_config(name, found, self._embedding)
 
     def create(self) -> None:
         """Safe to repeat, so a run that crashed halfway through creation is completed."""

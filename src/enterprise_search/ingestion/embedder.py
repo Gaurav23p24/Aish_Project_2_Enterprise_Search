@@ -165,6 +165,14 @@ def _batches(chunks: Iterable[Chunk], max_tokens: int, max_size: int) -> Iterato
         yield batch
 
 
+async def embed_query(client: AsyncOpenAI, text: str, model: str, dimensions: int) -> list[float]:
+    response = await client.embeddings.create(model=model, dimensions=dimensions, input=[text])
+    [item] = response.data
+    if len(item.embedding) != dimensions:
+        raise ValueError(f"embedding does not have {dimensions} dimensions")
+    return item.embedding
+
+
 class SparseEmbedder:
     """BM25 term weights, computed locally. Qdrant applies the IDF part at query time."""
 
@@ -177,3 +185,10 @@ class SparseEmbedder:
             SparseVector(indices=vector.indices.tolist(), values=vector.values.tolist())
             for vector in self._model.embed(texts)
         ]
+
+    def embed_query(self, text: str) -> SparseVector:
+        """Every distinct term weighs 1. Empty if the text has nothing but stopwords."""
+        [vector] = self._model.query_embed(text)
+        return SparseVector(
+            indices=vector.indices.tolist(), values=[float(value) for value in vector.values]
+        )
