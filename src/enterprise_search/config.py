@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")
     slice_size: int = Field(default=2000, gt=0)
     slice_seed: int = 13
+    embedding_model: str = "text-embedding-3-large"  # also selects the chunker's tokenizer
+    chunk_max_tokens: int = Field(default=512, ge=128, le=8191)  # 8191: OpenAI input limit
+    chunk_overlap_tokens: int = Field(default=64, ge=0)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     @property
